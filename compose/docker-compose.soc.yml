@@ -1,0 +1,13 @@
+# ============================================================
+# SOC profile override — Wazuh (indexer + manager + dashboard)
+# Populated in STEP 9. HEAVY (+5-6 GB). Run with core, and make
+# sure the TI profile is stopped first (16 GB limit).
+#
+# Usage (later):
+#   docker compose -f docker-compose.yml -f compose/docker-compose.soc.yml up -d
+# ============================================================
+name: osint-lab
+
+# Placeholder — real services (wazuh.indexer, wazuh.manager,
+# wazuh.dashboard) are defined in STEP 9.
+services: {}

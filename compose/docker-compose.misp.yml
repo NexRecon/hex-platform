@@ -1,0 +1,126 @@
+# ============================================================
+# MISP profile override - minimal MISP (core + MariaDB + Redis)
+# Skips misp-modules and mail to save memory (lab).
+#
+# Run WITH core (stop NiFi first to free RAM; keep SOC stopped):
+#   docker compose -f docker-compose.yml -f compose/docker-compose.misp.yml up -d
+#
+# First boot takes 5-8 min (DB schema init + GPG key generation).
+# UI: https://127.0.0.1:8443  (self-signed cert -> accept warning)
+# ============================================================
+name: osint-lab
+
+networks:
+  misp:
+    driver: bridge
+    internal: true
+
+volumes:
+  misp_mysql:
+  misp_config:
+  misp_logs:
+  misp_files:
+  misp_ssl:
+  misp_gnupg:
+
+services:
+
+  misp-redis:
+    image: valkey/valkey:7.2
+    command: ["--save", "", "--appendonly", "no"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+    networks: [misp]
+    restart: "no"    # heavy profile: no auto-start after host reboot
+
+  misp-db:
+    image: mariadb:10.11
+    command: ["--innodb-buffer-pool-size=256M", "--skip-name-resolve"]
+    environment:
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=${MYSQL_MISP_PASSWORD}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_MISP_ROOT_PASSWORD}
+      - MYSQL_DATABASE=misp
+    mem_limit: 700m
+    volumes:
+      - misp_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+    networks: [misp]
+    restart: "no"    # heavy profile: no auto-start after host reboot
+
+  misp-core:
+    image: ghcr.io/misp/misp-docker/misp-core:v2.5.45
+    environment:
+      - BASE_URL=https://127.0.0.1:${MISP_PORT}
+      - ADMIN_EMAIL=${MISP_ADMIN_EMAIL}
+      - ADMIN_PASSWORD=${MISP_ADMIN_PASSWORD}
+      - ADMIN_KEY=${MISP_ADMIN_KEY}
+      - ADMIN_ORG=LAB
+      - GPG_PASSPHRASE=passphrase
+      - MYSQL_HOST=misp-db
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=${MYSQL_MISP_PASSWORD}
+      - MYSQL_DATABASE=misp
+      - REDIS_HOST=misp-redis
+      - ENABLE_REDIS_EMPTY_PASSWORD=true
+      - DISABLE_IPV6=true
+    mem_limit: 3g
+    ports:
+      - "${BIND_ADDR}:${MISP_PORT}:443"
+    # MISP needs a minute or two after the container starts; without a health
+    # check, anything that waits for it only waits for the container (on
+    # 2026-09-22 the connector started 2 s before MISP and exited).
+    # /users/heartbeat answers 200 once MISP serves requests, without a login.
+    healthcheck:
+      test: ["CMD", "curl", "-fks", "-o", "/dev/null", "https://localhost/users/heartbeat"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+    depends_on:
+      misp-db:    { condition: service_healthy }
+      misp-redis: { condition: service_healthy }
+    volumes:
+      - misp_config:/var/www/MISP/app/Config
+      - misp_logs:/var/www/MISP/app/tmp/logs
+      - misp_files:/var/www/MISP/app/files
+      - misp_ssl:/etc/nginx/certs
+      - misp_gnupg:/var/www/MISP/.gnupg
+    networks: [misp, frontend]
+    restart: "no"    # heavy profile: no auto-start after host reboot
+
+  # Pipeline IOCs -> MISP (misp/publisher.py). Reads MongoDB ingest_events,
+  # which only holds IOCs that passed the NiFi lab-safety gate, and writes one
+  # MISP event per source and day; the MISP -> OpenCTI connector (sync profile)
+  # takes it from there. It lives in this profile so it only runs when MISP
+  # does, and resumes from its watermark in MongoDB `publisher_state`.
+  misp-publisher:
+    build:
+      context: .
+      dockerfile: misp/Dockerfile.publisher
+    image: osint-misp-publisher:latest
+    init: true                     # stops on SIGTERM instead of being killed (exit 137)
+    environment:
+      - MISP_URL=https://misp-core
+      - MISP_KEY=${MISP_ADMIN_KEY}
+      - MISP_VERIFY_TLS=false          # self-signed lab certificate, internal network
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017
+      - MONGO_DB=${MONGO_DB}
+      - DATA_MODE=${DATA_MODE:-real}
+      - DEFAULT_TLP=${DEFAULT_TLP:-TLP:AMBER}
+      - MISP_PUBLISH_INTERVAL_SECONDS=${MISP_PUBLISH_INTERVAL_SECONDS:-300}
+      - MISP_PUBLISH_BACKFILL_HOURS=${MISP_PUBLISH_BACKFILL_HOURS:-1}
+    mem_limit: 128m
+    depends_on:
+      misp-core: { condition: service_healthy }
+    networks: [misp, backend]          # MISP and MongoDB only; no route out
+    restart: "no"    # heavy profile: no auto-start after host reboot

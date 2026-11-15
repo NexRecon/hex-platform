@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "smoke",
+      "credentials": [
+        {
+          "accessKey": "seaweed-smoke",
+          "secretKey": "seaweed-smoke-secret"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

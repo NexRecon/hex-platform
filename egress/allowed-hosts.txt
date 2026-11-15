@@ -1,0 +1,13 @@
+# One host per line; a leading dot also allows its subdomains.
+# Read when the proxy starts:  docker compose --profile egress restart egress
+# Telegram: collector and alert delivery
+api.telegram.org
+# Slack: incoming webhooks for alerts
+hooks.slack.com
+# Email: add your SMTP server here, e.g. smtp.gmail.com
+# RSS: security vendors' research blogs (COLLECTOR_RSS_FEEDS)
+unit42.paloaltonetworks.com
+blog.talosintelligence.com
+thedfirreport.com
+www.welivesecurity.com
+research.checkpoint.com

@@ -1,0 +1,116 @@
+# ============================================================
+# LEAKRADAR profile override — two containers, one image.
+#
+#   leakradar-collector  polls /notification_runs and publishes locked leaks.
+#                        COSTS NOTHING. Safe to leave running.
+#
+#   leakradar-approval   watches OpenCTI for the `unlock-approved` label and
+#                        spends ONE POINT per approved record.
+#
+# Requires the ti + pipeline profiles (RabbitMQ, MongoDB, OpenCTI):
+#   docker compose -f docker-compose.yml \
+#                  -f compose/docker-compose.ti.yml \
+#                  -f compose/docker-compose.pipeline.yml \
+#                  -f compose/docker-compose.connector.yml \
+#                  -f compose/docker-compose.leakradar.yml up -d
+#
+# ⚠️ LEAKRADAR_DRY_RUN defaults to TRUE. While it is true the approval watcher
+#    reports what it WOULD unlock and spends nothing. Set it to false only once
+#    you have watched a dry run and are happy with what it picked.
+# ============================================================
+name: osint-lab
+
+services:
+
+  leakradar-collector:
+    build:
+      context: .
+      dockerfile: collectors/Dockerfile.leakradar
+    image: osint-leakradar:local
+    command: ["python", "-m", "leakradar.collector"]
+    mem_limit: 256m
+    environment:
+      - LEAKRADAR_TOKEN=${LEAKRADAR_TOKEN}
+      - LEAKRADAR_BASE_URL=${LEAKRADAR_BASE_URL:-https://api.leakradar.io}
+      # This container never unlocks, so dry-run only affects its logging.
+      - LEAKRADAR_DRY_RUN=${LEAKRADAR_DRY_RUN:-true}
+      - LEAKRADAR_INTERVAL=${LEAKRADAR_INTERVAL:-300}
+      - LEAKRADAR_STATE_FILE=/var/lib/leakradar/seen_runs.json
+      # Written into the SAME folder the pipeline reads assets from, so a new
+      # monitor at LeakRadar reaches the risk engine with no command and no
+      # restart. The pipeline notices the file changed and reloads.
+      - LEAKRADAR_ASSETS_FILE=/app/config/assets.leakradar.json
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASS=${RABBITMQ_PASSWORD}
+      - RABBITMQ_OUT_EXCHANGE=osint.collected
+      - TZ=${TZ}
+    volumes:
+      - leakradar-state:/var/lib/leakradar
+      # Bind-mounted (not a named volume) so the generated file is visible on
+      # the host and to the pipeline container, which mounts the same folder.
+      - ./pipeline/config:/app/config
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    # backend + collection are internal:true -- no route off the host at all.
+    # That is right for everything that only talks to Mongo, RabbitMQ and
+    # OpenCTI, but this container's whole job is to reach api.leakradar.io, so
+    # it also needs an egress network. Declared separately from `frontend`
+    # (which exists to expose UIs) so the intent is explicit: this service
+    # makes OUTBOUND calls, and nothing is published inbound.
+    networks: [backend, collection, egress]
+    restart: "no"
+
+  leakradar-approval:
+    build:
+      context: .
+      dockerfile: collectors/Dockerfile.leakradar
+    image: osint-leakradar:local
+    command: ["python", "-m", "leakradar.approval_watcher"]
+    mem_limit: 256m
+    environment:
+      - LEAKRADAR_TOKEN=${LEAKRADAR_TOKEN}
+      - LEAKRADAR_BASE_URL=${LEAKRADAR_BASE_URL:-https://api.leakradar.io}
+      # ⚠️ THE ONLY SWITCH THAT CAN SPEND POINTS.
+      - LEAKRADAR_DRY_RUN=${LEAKRADAR_DRY_RUN:-true}
+      - LEAKRADAR_APPROVAL_INTERVAL=${LEAKRADAR_APPROVAL_INTERVAL:-120}
+      - LEAKRADAR_LEDGER=/var/lib/leakradar/spent.json
+      # --- the narrow automatic rule (off unless both are set) ---
+      # Points renew daily and do not roll over, so an unused day is wasted
+      # allowance. ONLY fires for: our own employee's credential, on an asset
+      # in assets.json, already scored critical, still locked. Everything else
+      # waits for a human no matter how many points are left.
+      - LEAKRADAR_AUTO_UNLOCK=${LEAKRADAR_AUTO_UNLOCK:-false}
+      - LEAKRADAR_AUTO_MAX_PER_DAY=${LEAKRADAR_AUTO_MAX_PER_DAY:-0}
+      # A ceiling on HUMAN approvals too. The automatic rule was capped and
+      # the manual path was not, so the expensive case was the unguarded one:
+      # label five reports and the watcher spends five points on its next
+      # pass. Set it to 1 for the first real unlock. 0 means no ceiling.
+      - LEAKRADAR_MAX_PER_DAY=${LEAKRADAR_MAX_PER_DAY:-0}
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_ADMIN_TOKEN}
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      - MONGO_DB=${MONGO_DB}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASS=${RABBITMQ_PASSWORD}
+      - RABBITMQ_OUT_EXCHANGE=osint.collected
+      - TZ=${TZ}
+    volumes:
+      # Same volume as the collector: the spend ledger must be one file.
+      - leakradar-state:/var/lib/leakradar
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      mongodb:  { condition: service_healthy }
+    # Also outbound: it calls LeakRadar to unlock, and OpenCTI internally.
+    networks: [backend, collection, egress]
+    restart: "no"
+
+networks:
+  egress:
+    driver: bridge
+    # deliberately NOT internal: these two containers must reach the internet
+
+volumes:
+  leakradar-state:

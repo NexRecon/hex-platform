@@ -1,0 +1,96 @@
+# ============================================================
+# PIPELINE profile override — the long-running processing service.
+#
+# Requires the ti profile, because RabbitMQ is defined there:
+#   docker compose -f docker-compose.yml \
+#                  -f compose/docker-compose.ti.yml \
+#                  -f compose/docker-compose.pipeline.yml up -d
+#   (or:  .\scripts\start.ps1 pipeline   — see README)
+#
+# Reuses the core stack: RabbitMQ, MongoDB and MinIO are already there.
+# Does NOT touch the existing seeder (pipeline/Dockerfile + seed.py), which
+# keeps working as the offline test harness.
+# ============================================================
+name: osint-lab
+
+services:
+
+  pipeline-service:
+    build:
+      context: .
+      dockerfile: pipeline/Dockerfile.service
+    image: osint-pipeline:local
+    mem_limit: 512m
+    environment:
+      # --- RabbitMQ (same instance OpenCTI uses; different exchanges) ---
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - PIPELINE_IN_EXCHANGE=osint.collected
+      - PIPELINE_IN_QUEUE=pipeline.in
+      - PIPELINE_IN_ROUTING_KEY=collected.#
+      - PIPELINE_OUT_EXCHANGE=osint.processed
+      - PIPELINE_DLQ_QUEUE=pipeline.dead
+      # --- MongoDB (root auth; own collections: events / dedup) ---
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      - MONGO_DB=${MONGO_DB}
+      - MONGO_EVENTS_COLLECTION=events
+      - MONGO_DEDUP_COLLECTION=dedup
+      # --- MinIO (bucket already created by minio-setup) ---
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD}
+      - MINIO_BUCKET=raw-data
+      - MINIO_SECURE=false
+      # --- behaviour ---
+      # LAB_MODE=true enforces the same rule as pipeline/process.py:
+      # only RFC 5737 IPs and .example/.test suffixes may enter the platform.
+      # Set to false before testing real dark-web collectors (.onion).
+      - LAB_MODE=${LAB_MODE:-true}
+      - LOG_LEVEL=${PIPELINE_LOG_LEVEL:-INFO}
+      - LOG_FORMAT=json
+      - DEDUP_TTL_DAYS=${DEDUP_TTL_DAYS:-30}
+      - STORE_RAW=${STORE_RAW:-true}
+      - ASSETS_FILE=/app/config/assets.json
+      - MIN_RISK_TO_PUBLISH=${MIN_RISK_TO_PUBLISH:-0}
+      # --- notifications (app/notify.py) ---------------------------------
+      # These MUST be listed here. `environment:` is an allow-list, not a
+      # passthrough: there is no `env_file`, so a variable absent from this
+      # block does not exist inside the container however carefully it is set
+      # in .env. The notifier was written, tested and declared working while
+      # none of these were here -- it could never have fired. That is the
+      # whole bug class: the unit tests passed because they set os.environ
+      # directly, and nothing tested the seam between .env and the process.
+      #
+      # Every one uses `:-` so a stage without notifications configured still
+      # starts. An unset channel is a notifier that stays quiet, never a
+      # compose file that refuses to interpolate.
+      - NOTIFY_ON=${NOTIFY_ON:-urgent}
+      - NOTIFY_HOURLY_CAP=${NOTIFY_HOURLY_CAP:-12}
+      - NOTIFY_BASE_URL=${NOTIFY_BASE_URL:-http://127.0.0.1:8090}
+      - NOTIFY_DRY_RUN=${NOTIFY_DRY_RUN:-false}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL:-}
+      - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      # How often the service re-reads its asset files and logs its stats.
+      # Lower it to make verify_wiring.ps1 finish faster; 60s is fine in use.
+      # How often an idle pipeline reports in. Proof of life, nothing more --
+      # asset reloading rides on message arrival, not on this.
+      - PIPELINE_HEARTBEAT_SECONDS=${PIPELINE_HEARTBEAT_SECONDS:-30}
+      - TZ=${TZ}
+    volumes:
+      # Edit monitored assets without rebuilding the image.
+      # The whole folder, not just assets.json: the collector writes
+      # assets.leakradar.json beside it, and a single-file mount would hide it.
+      # Read-only here -- the pipeline only ever reads assets.
+      - ./pipeline/config:/app/config:ro
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      mongodb:  { condition: service_healthy }
+      minio:    { condition: service_healthy }
+    # backend  -> rabbitmq / mongodb / minio
+    # collection -> future collector containers
+    networks: [backend, collection]
+    restart: "no"    # follows the ti profile: no auto-start after host reboot

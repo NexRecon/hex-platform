@@ -1,0 +1,10 @@
+#osint-geo-launch{position:fixed;bottom:20px;left:80px;z-index:1200;background:#00b7ef;color:#04101b;border:1px solid #37cafa;border-radius:4px;padding:10px 14px;font:14px Tahoma,Arial;cursor:pointer}
+#osint-geo-panel{position:fixed;inset:72px 16px 16px auto;width:min(760px,calc(100vw - 32px));z-index:1400;overflow:auto;box-sizing:border-box;background:#0a1220;color:#f3f5f9;border:1px solid #52647d;border-radius:6px;box-shadow:0 8px 40px #0008;padding:24px;font:14px/1.8 Tahoma,Arial;direction:rtl}
+#osint-geo-panel h2{font-size:21px;font-weight:500;margin:0 0 12px}#osint-geo-panel p{color:#bac7d8}
+#osint-geo-panel button,#osint-geo-panel select,#osint-geo-panel input{font:inherit;border:1px solid #445674;border-radius:4px;padding:7px;background:#101d30;color:#fff;margin:4px;max-width:100%;box-sizing:border-box}
+#osint-geo-panel button{cursor:pointer}#osint-geo-panel button:focus-visible,#osint-geo-panel select:focus-visible,#osint-geo-panel input:focus-visible{outline:2px solid #00b7ef}
+#osint-geo-panel a{color:#29c7ff}#osint-geo-panel .osint-row{border-bottom:1px solid #2d3b50;padding:12px 0;overflow-wrap:anywhere}
+#osint-geo-panel .osint-controls{display:flex;flex-wrap:wrap;gap:8px}#osint-geo-panel label{display:block}#osint-geo-panel .osint-error{color:#ffac94}
+#osint-geo-panel [hidden]{display:none!important}#osint-geo-panel select{min-width:190px}#osint-geo-panel .osint-close{float:left}
+
+#osint-geo-launch[href]{text-decoration:none;display:inline-block}

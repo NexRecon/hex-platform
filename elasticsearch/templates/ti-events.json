@@ -1,0 +1,26 @@
+{
+  "index_patterns": ["ti-events*"],
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "event_id":     { "type": "keyword" },
+        "event_type":   { "type": "keyword" },
+        "title":        { "type": "text" },
+        "description":  { "type": "text" },
+        "source":       { "type": "keyword" },
+        "severity":     { "type": "keyword" },
+        "confidence":   { "type": "integer" },
+        "related_iocs": { "type": "keyword" },
+        "threat_actor": { "type": "keyword" },
+        "campaign":     { "type": "keyword" },
+        "timestamp":    { "type": "date" },
+        "ingested_at":  { "type": "date" },
+        "tags":         { "type": "keyword" },
+        "lab":          { "type": "boolean" }
+      }
+    }
+  },
+  "_meta": { "description": "Synthetic TI events (LAB only)", "lab": true }
+}

@@ -1,0 +1,40 @@
+name: osint-seaweed-smoke
+
+networks:
+  collection:
+    internal: true
+
+volumes:
+  seaweed_data:
+
+services:
+  minio:
+    image: chrislusf/seaweedfs:4.47
+    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data"]
+    volumes:
+      - seaweed_data:/data
+      - ./seaweed/s3.smoke.json:/etc/seaweedfs/s3.json:ro
+    networks: [collection]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ | grep -q '^[2-4]'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  setup:
+    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: seaweed-smoke
+      MINIO_ROOT_PASSWORD: seaweed-smoke-secret
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mc alias set local http://minio:8333 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" &&
+        mc mb -p local/raw-data &&
+        printf 'seaweed-smoke' >/tmp/smoke.txt &&
+        mc cp /tmp/smoke.txt local/raw-data/smoke/s3.txt &&
+        test "$$(mc cat local/raw-data/smoke/s3.txt)" = seaweed-smoke &&
+        echo 'SeaweedFS S3 smoke passed';
+    networks: [collection]

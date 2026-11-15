@@ -1,0 +1,11 @@
+# Everything the unit suites need on a dev machine and in CI (Python 3.12, as the images).
+#   uv venv -p 3.12 .venv && uv pip install -r requirements-dev.txt
+-r collectors/requirements.txt
+-r pipeline/requirements.service.txt
+-r reporting/requirements.txt
+-r connector/requirements.txt
+requests
+elasticsearch
+minio
+pytest
+mongomock

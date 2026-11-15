@@ -1,0 +1,65 @@
+{
+  "index_patterns": [
+    "ti-real-alerts*"
+  ],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "alert_id": {
+          "type": "keyword"
+        },
+        "rule": {
+          "type": "keyword"
+        },
+        "severity": {
+          "type": "keyword"
+        },
+        "message": {
+          "type": "text"
+        },
+        "matched_ioc": {
+          "type": "keyword"
+        },
+        "ioc_type": {
+          "type": "keyword"
+        },
+        "source": {
+          "type": "keyword"
+        },
+        "collector": {
+          "type": "keyword"
+        },
+        "event_id": {
+          "type": "keyword"
+        },
+        "threat_actor": {
+          "type": "keyword"
+        },
+        "malware": {
+          "type": "keyword"
+        },
+        "status": {
+          "type": "keyword"
+        },
+        "created_at": {
+          "type": "date"
+        },
+        "tags": {
+          "type": "keyword"
+        },
+        "lab": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Alerts over real data (DATA_MODE=real), written by alerting/alerter.py.",
+    "lab": false
+  }
+}

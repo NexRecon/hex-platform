@@ -1,0 +1,53 @@
+# ============================================================
+# Test runner - used by .\scripts\test.ps1; never started by `up`.
+#
+# A throwaway container of the collectors image with this checkout's alerting/,
+# collectors/, ingestion/, misp/ and tests/ mounted read-only, so a change is
+# tested without rebuilding the image. It joins `collection` (MinIO, MongoDB,
+# NiFi), `backend` (Elasticsearch) and `misp` (MISP) for the end-to-end suites;
+# none of them has a route to the internet, so no test can reach a real source.
+#
+#   docker compose -f docker-compose.yml -f compose/docker-compose.test.yml run --rm tests
+#
+# Paths are relative to the first -f file (docker-compose.yml), not to this one.
+# ============================================================
+name: osint-lab
+
+networks:
+  misp:                  # same definition as compose/docker-compose.misp.yml
+    driver: bridge
+    internal: true
+
+services:
+
+  tests:
+    build:
+      context: .
+      dockerfile: collectors/Dockerfile
+    image: osint-collectors:latest
+    profiles: ["test"]
+    command: ["python", "-m", "unittest", "discover", "-s", "tests/unit", "-t", ".", "-v"]
+    volumes:
+      - ./alerting:/app/alerting:ro
+      - ./collectors:/app/collectors:ro
+      - ./ingestion:/app/ingestion:ro
+      - ./misp:/app/misp:ro
+      - ./tests:/app/tests:ro
+    environment:
+      - MINIO_ENDPOINT=${TEST_S3_ENDPOINT:-minio:9000}   # seaweed_e2e.ps1 points it at SeaweedFS
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017
+      - MONGO_DB=${MONGO_DB}
+      - DATA_MODE=${DATA_MODE:-lab}             # the e2e suites run only in lab mode
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}          # test setup and checks (admin)
+      - ALERTER_ES_PASSWORD=${ALERTER_ES_PASSWORD}    # the alerter's pass runs as ti_alerter
+      - MISP_URL=https://misp-core
+      - MISP_KEY=${MISP_ADMIN_KEY}
+      - MISP_VERIFY_TLS=false
+      - COLLECTOR_TELEGRAM_CHANNELS=lab_verify_channel
+      - INGEST_SPOOL_DIR=/tmp/ingest-spool     # never the collectors' real spool
+      - PYTHONDONTWRITEBYTECODE=1
+    mem_limit: 512m
+    networks: [collection, backend, misp]
+    restart: "no"

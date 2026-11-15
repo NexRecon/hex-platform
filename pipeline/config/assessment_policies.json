@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "updated": "2026-10-04",
+  "_README": [
+    "سياسة التقييم المعلنة. تُعدَّل هنا، بلا كود.",
+    "",
+    "الفكرة: رقم واحد كان يجاوب ثلاثة أسئلة مختلفة في آنٍ واحد — ما مدى سوء",
+    "هذا النوع من الحوادث، وهل يخصّنا، وماذا نفعل. تجميعها يعني أنك لا تستطيع",
+    "سؤال أيٍّ منها وحده، ولا شرح الرقم لأحد.",
+    "",
+    "هنا كل سؤال حقل مستقل:",
+    "  information_type   ما هو هذا الشيء   (حقيقة، لا حكم)",
+    "  technical_severity ما مدى سوء هذا النوع، بمعزل عنّا",
+    "  asset_applicability هل يخصّ أصولنا، وبأي درجة يقين",
+    "  handling_priority  ماذا نفعل — تُشتق من الجدولين أدناه، لا من معادلة",
+    "",
+    "unknown قيمة مستقلة، وليست صفراً مُقنّعاً. «لا نعرف الشدة» ليست",
+    "«الشدة منخفضة»، و«تعذّر تقييم الانطباق» ليست «لا يخصّنا».",
+    "",
+    "ترتيب القواعد مهم: أول قاعدة تنطبق هي التي تُطبَّق، والباقي يُتجاهل."
+  ],
+
+  "severity_rules": [
+    {
+      "id": "ransomware-claim",
+      "when": { "information_type": ["ransomware_claim"] },
+      "severity": "unknown",
+      "why": "ادعاء من جهة ابتزاز. اسم المصدر لا يجعله حادثاً مؤكداً؛ يحتاج تحققاً."
+    },
+    {
+      "id": "credential-with-saved-password",
+      "when": { "information_type": ["credential_pair"], "facts": { "content_saved": true } },
+      "severity": "high",
+      "why": "اسم مستخدم وكلمة مرور محفوظان فعلياً. الصلاحية الحالية مجهولة — لا نختبر تسجيل الدخول."
+    },
+    {
+      "id": "credential-locked",
+      "when": { "information_type": ["credential_pair"], "facts": { "content_saved": false } },
+      "severity": "medium",
+      "why": "وجود السجل معلن لكن المحتوى مقفل. التعرّض محتمل والنوع غير مؤكد."
+    },
+    {
+      "id": "session-token",
+      "when": { "information_type": ["session_token"] },
+      "severity": "high",
+      "why": "جلسة أو مفتاح وصول. يصبح حرجاً بدليل صلاحيات واسعة، لا بمجرد كلمة token."
+    },
+    {
+      "id": "raw-file-signal-only",
+      "when": { "information_type": ["raw_file_block"] },
+      "severity": "unknown",
+      "why": "اسم ملف مثل Passwords أو Cookies إشارة لا دليل. لا يثبت المحتوى ولا صلاحيته."
+    },
+    {
+      "id": "vulnerability-with-cvss",
+      "when": { "information_type": ["vulnerability_reference"], "facts": { "cvss_available": true } },
+      "severity": "from_cvss",
+      "why": "الشدة من درجة CVSS الرسمية. none=0.0 low=0.1-3.9 medium=4.0-6.9 high=7.0-8.9 critical=9.0-10.0"
+    },
+    {
+      "id": "vulnerability-without-cvss",
+      "when": { "information_type": ["vulnerability_reference"], "facts": { "cvss_available": false } },
+      "severity": "unknown",
+      "why": "معرّف CVE بلا تقييم موثوق. CVE معرّف فقط؛ الشدة تحتاج CVSS."
+    },
+    {
+      "id": "mention-only",
+      "when": { "information_type": ["asset_mention"] },
+      "severity": "unknown",
+      "why": "ظهور دومين أو IP في نص مبهم. لا يُسمّى تسريب حسابات."
+    }
+  ],
+
+  "priority_rules": [
+    {
+      "id": "unknown-applicability-needs-review",
+      "when": { "asset_applicability": ["unknown"] },
+      "priority": "needs_verification",
+      "why": "تعذّر تقييم الانطباق. لا يُصنَّف منخفضاً ولا يُسقَط — تبقى مهمة التحقق ظاهرة."
+    },
+    {
+      "id": "confirmed-and-known-exploited",
+      "when": { "asset_applicability": ["confirmed"], "facts": { "kev_listed": true } },
+      "priority": "urgent",
+      "why": "استغلال معروف في KEV على أصل مؤكد. أعلى أولوية."
+    },
+    {
+      "id": "confirmed-critical-or-high",
+      "when": { "asset_applicability": ["confirmed"], "technical_severity": ["critical", "high"] },
+      "priority": "urgent",
+      "why": "تعرّض مؤكد لأصل، بشدة فنية عالية."
+    },
+    {
+      "id": "confirmed-medium",
+      "when": { "asset_applicability": ["confirmed"], "technical_severity": ["medium"] },
+      "priority": "high",
+      "why": "تعرّض مؤكد لأصل بشدة متوسطة."
+    },
+    {
+      "id": "confirmed-unknown-severity",
+      "when": { "asset_applicability": ["confirmed"], "technical_severity": ["unknown"] },
+      "priority": "needs_verification",
+      "why": "الأصل أصلنا لكن الشدة مجهولة. التحقق مطلوب قبل ترتيب الأولوية."
+    },
+    {
+      "id": "confirmed-low",
+      "when": { "asset_applicability": ["confirmed"], "technical_severity": ["low", "none"] },
+      "priority": "normal",
+      "why": "أصلنا، لكن الشدة الفنية منخفضة. يُتابَع ولا يُسقَط."
+    },
+    {
+      "id": "probable-and-known-exploited",
+      "when": { "asset_applicability": ["probable"], "facts": { "kev_listed": true } },
+      "priority": "high",
+      "why": "CISA تدرجها كمستغَلّة فعلياً، والمنتج مرصود لكن الإصدار غير مؤكد. استغلال جارٍ الآن يستحق أعلى من needs_verification، وأقل من urgent لأن الانطباق لم يُثبت — لا نرفع غير المؤكد إلى مؤكد."
+    },
+    {
+      "id": "probable-high",
+      "when": { "asset_applicability": ["probable"], "technical_severity": ["critical", "high"] },
+      "priority": "high",
+      "why": "انطباق محتمل بشدة عالية. يحتاج تأكيداً قبل التصعيد."
+    },
+    {
+      "id": "probable-rest",
+      "when": { "asset_applicability": ["probable"] },
+      "priority": "needs_verification",
+      "why": "انطباق محتمل غير مؤكد."
+    },
+    {
+      "id": "mention-only",
+      "when": { "asset_applicability": ["mentioned"] },
+      "priority": "track",
+      "why": "ذكر عابر لاسم أو كلمة مفتاحية. يُتابَع، ولا يُساوى بتعرّض مؤكد. هذا ما كانت أرضية 40 تُخفيه."
+    },
+    {
+      "id": "not-ours",
+      "when": { "asset_applicability": ["none"] },
+      "priority": "track",
+      "why": "لا شيء من أصولنا مذكور. يبقى محفوظاً وقابلاً للبحث، ولا ينافس ما يخصّنا."
+    }
+  ],
+
+  "default_priority": "needs_verification",
+  "_default_why": "لم تنطبق أي قاعدة. الافتراض هو التحقق، لا الإسقاط."
+}

@@ -1,0 +1,52 @@
+# ============================================================
+# SeaweedFS as the lab's object store, in place of MinIO (decision D5).
+#
+# Why: the MinIO images were deleted from Docker Hub on 2026-09-11 and
+# quay.io/minio answered 401 by 2026-10-12, so a new host cannot pull them.
+# SeaweedFS passed the end-to-end suite on 2026-09-29 (docs/team-deployment.md).
+#
+# It keeps the service name `minio`, its credentials, port 9000 and the
+# `minio_data` volume, so the collectors, NiFi, the alerter and OpenCTI need no
+# change. Bucket creation moves to the collectors image (python minio client),
+# because the mc image comes from quay.io as well.
+#
+#   docker compose -f docker-compose.yml -f compose/docker-compose.seaweed-store.yml up -d
+#
+# Use the same two -f files for every later `up`/`down`, or Compose goes back to
+# the MinIO image. Paths are relative to the first -f file (docker-compose.yml).
+# ============================================================
+name: osint-lab
+
+services:
+
+  minio:
+    image: chrislusf/seaweedfs:4.47
+    # the S3 identity file is written from the environment, so no key is stored in the repo
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        printf '{"identities":[{"name":"lab","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" > /tmp/s3.json &&
+        exec weed server -ip=minio -ip.bind=0.0.0.0 -s3 -s3.port=9000 -s3.config=/tmp/s3.json -dir=/data
+    ports: !override
+      - "${BIND_ADDR}:${MINIO_API_PORT}:9000"     # SeaweedFS has no web console
+    healthcheck:
+      # any HTTP answer from S3 (403 without credentials is fine); a refused connection prints 000
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9000/ | grep -q '^[2-4]'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  minio-setup:
+    image: osint-collectors:latest
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import os
+        from minio import Minio
+        c = Minio("minio:9000", access_key=os.environ["MINIO_ROOT_USER"], secret_key=os.environ["MINIO_ROOT_PASSWORD"], secure=False)
+        for b in ("raw-data", "real-raw-data", "normalized-data", "reports", "evidence"):
+            if not c.bucket_exists(b):
+                c.make_bucket(b)
+        print("buckets ready")

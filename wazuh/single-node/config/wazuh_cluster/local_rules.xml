@@ -1,0 +1,164 @@
+<!--
+  Rules for the OSINT lab (ids 100100-100199). Copied into
+  /var/ossec/etc/rules/local_rules.xml at every manager start.
+
+  Docker events arrive through wazuh/docker-events/, which passes container
+  lifecycle and health changes only (no exec events: they carry health-check
+  command lines, passwords included). Two paths lead here:
+  - with the legacy docker.status field, the built-in 0560 rules match first
+    (87903 start, 87924 kill/die), so the lab rules also hang off those;
+  - without it (newer Docker API versions), nothing built-in matches and
+    100100 catches the event.
+  Levels: 3 routine, 7 worth a look, 10+ act on it.
+
+  Wazuh tries sibling rules highest level first, not in file order (found with
+  wazuh-logtest on 2026-09-21: a level-7 catch-all took exit codes 0 and 143
+  from their level-3 rules). So a general case is the parent and the special
+  cases are its children - the deepest match wins - rather than siblings.
+-->
+<group name="osint_lab,docker,">
+
+  <rule id="100100" level="0">
+    <if_sid>87900</if_sid>
+    <field name="docker.Type">^container$</field>
+    <description>Lab: container event</description>
+  </rule>
+
+  <!-- ===== starts ===== -->
+
+  <!-- outside the lab's own compose projects: nobody planned this one -->
+  <rule id="100101" level="7">
+    <if_sid>87903, 100100</if_sid>
+    <field name="docker.Action">^start$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) started outside the lab's compose projects (image $(docker.Actor.Attributes.image))</description>
+  </rule>
+
+  <rule id="100102" level="3">
+    <if_sid>100101</if_sid>
+    <field name="docker.Actor.Attributes.com.docker.compose.project" type="pcre2">^(osint-lab|wazuh-lab)$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) started</description>
+  </rule>
+
+  <!-- the Tor proxy exists only for .onion collection, which Phase 1 forbids;
+       on 2026-09-21 it was started twice and nobody knew by whom -->
+  <rule id="100103" level="10">
+    <if_sid>100102</if_sid>
+    <field name="docker.Actor.Attributes.com.docker.compose.service">^tor$</field>
+    <description>Lab: the Tor proxy $(docker.Actor.Attributes.name) was started (.onion retrieval, tor profile)</description>
+    <mitre>
+      <id>T1090</id>
+    </mitre>
+  </rule>
+
+  <!-- ===== ends ===== -->
+
+  <!-- the definite memory signal: this is what took down nifi, opencti and
+       others on 2026-09-20 without anyone noticing -->
+  <rule id="100104" level="12">
+    <if_sid>100100</if_sid>
+    <field name="docker.Action">^oom$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) ran out of memory</description>
+  </rule>
+
+  <!-- a container ended: a failure unless one of the exit codes below says
+       otherwise (the built-in 87924 calls every end level 7) -->
+  <rule id="100107" level="7">
+    <if_sid>87924, 100100</if_sid>
+    <field name="docker.Action">^die$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) failed (exit code $(docker.Actor.Attributes.exitCode))</description>
+  </rule>
+
+  <!-- exit 137 = SIGKILL. Out of memory raises 100104 as well; without it,
+       the container ignored `docker stop` and was killed after the timeout.
+       Measured on 2026-09-21: opencti, its worker and the connector all end
+       this way on every stop, so 137 alone is not proof of a memory problem -->
+  <rule id="100105" level="7">
+    <if_sid>100107</if_sid>
+    <field name="docker.Actor.Attributes.exitCode">^137$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) was killed (exit 137: out of memory, or it did not stop in time)</description>
+  </rule>
+
+  <rule id="100106" level="3">
+    <if_sid>100107</if_sid>
+    <field name="docker.Actor.Attributes.exitCode">^0$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) exited (code 0)</description>
+  </rule>
+
+  <!-- 143 = SIGTERM, the normal end of `docker stop` -->
+  <rule id="100110" level="3">
+    <if_sid>100107</if_sid>
+    <field name="docker.Actor.Attributes.exitCode">^143$</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) stopped (code 143, docker stop)</description>
+  </rule>
+
+  <!-- ===== health ===== -->
+
+  <rule id="100108" level="8">
+    <if_sid>100100</if_sid>
+    <field name="docker.Action">^health_status: unhealthy</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) is unhealthy</description>
+  </rule>
+
+  <rule id="100109" level="3">
+    <if_sid>100100</if_sid>
+    <field name="docker.Action">^health_status: healthy</field>
+    <description>Lab: container $(docker.Actor.Attributes.name) is healthy</description>
+  </rule>
+
+</group>
+
+<group name="osint_lab,syscheck,">
+
+  <!-- ===== configuration (the agent's read-only /lab mount) ===== -->
+
+  <rule id="100120" level="10">
+    <if_sid>550, 553, 554</if_sid>
+    <field name="file">^/lab/.env$</field>
+    <description>Lab: .env (the lab's secrets) was changed, added or removed</description>
+  </rule>
+
+  <rule id="100121" level="8">
+    <if_sid>550, 553, 554</if_sid>
+    <field name="file" type="pcre2">^/lab/(docker-compose\.yml$|compose/)</field>
+    <description>Lab: compose file $(file) changed - what runs, and with which access, may differ now</description>
+  </rule>
+
+  <rule id="100122" level="6">
+    <if_sid>550, 553, 554</if_sid>
+    <field name="file">^/lab/</field>
+    <description>Lab: configuration file $(file) changed</description>
+  </rule>
+
+</group>
+
+<!--
+  The watcher itself. Files changed while the agent is stopped raise no alert:
+  its first scan after a start takes them as they are (measured on 2026-09-22,
+  wazuh/README.md). What can be shown is the window itself: when the agent
+  stopped, and when it came back. When the whole stack stops, the stop is often
+  not recorded, because the manager goes down with the agent; the start always is.
+-->
+<group name="osint_lab,wazuh_monitoring,">
+
+  <!-- 501 is an agent's first start ever, 503 every later one -->
+  <rule id="100130" level="7">
+    <if_sid>501, 503</if_sid>
+    <description>Lab: the Wazuh agent started - monitoring resumed; files changed while it was stopped raised no alert</description>
+  </rule>
+
+  <rule id="100131" level="7">
+    <if_sid>506</if_sid>
+    <description>Lab: the Wazuh agent stopped - until it starts again, nothing on the lab is watched</description>
+  </rule>
+
+  <!-- no clean stop: killed, crashed or cut off. The manager notices after
+       agents_disconnection_time (10 minutes in this lab) -->
+  <rule id="100132" level="10">
+    <if_sid>504</if_sid>
+    <description>Lab: the Wazuh agent was lost without a clean stop (killed, crashed or cut off) - nothing on the lab is watched</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+  </rule>
+
+</group>

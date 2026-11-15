@@ -1,0 +1,12 @@
+# Keep build context small and NEVER bake secrets into images
+.git/
+.env
+.env.*
+!.env.example
+secrets/
+backups/
+data/
+logs/
+*.log
+**/__pycache__/
+*.pyc

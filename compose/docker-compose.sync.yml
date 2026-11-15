@@ -1,0 +1,72 @@
+# ============================================================
+# MISP -> OpenCTI sync profile.
+#
+# Adds the official OpenCTI MISP connector, which polls MISP every
+# CONNECTOR_DURATION_PERIOD (5 minutes) and pushes each event into OpenCTI as
+# STIX (Report + Indicators + Observables, tags become labels).
+#
+# This is the ONE case where MISP and OpenCTI must run together, so it
+# needs core + ti + misp at the same time. Stop Wazuh first on 16 GB:
+#   .\scripts\stop.ps1 wazuh
+#   .\scripts\start.ps1 sync
+#
+# The connector reaches MISP over the internal `frontend` network
+# (https://misp-core), not the published 8443 port.
+# ============================================================
+name: osint-lab
+
+services:
+
+  opencti-connector-misp:
+    image: opencti/connector-misp:${OPENCTI_VERSION}
+    environment:
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_ADMIN_TOKEN}
+      - CONNECTOR_ID=${CONNECTOR_MISP_ID}
+      - CONNECTOR_TYPE=EXTERNAL_IMPORT
+      - CONNECTOR_NAME=MISP
+      - CONNECTOR_SCOPE=misp
+      # 7.x: replaces MISP_INTERVAL (minutes), which it still reads but deprecates.
+      # CONNECTOR_CONFIDENCE_LEVEL and CONNECTOR_UPDATE_EXISTING_DATA are gone:
+      # confidence now follows the connector's user in OpenCTI
+      - CONNECTOR_DURATION_PERIOD=PT5M
+      # 6.2.x: the connector has no CONNECTOR_DURATION_PERIOD. It reads MISP_INTERVAL
+      # (minutes) and, without it, crashes after its first run with
+      # "TypeError: int() argument must be ... not 'NoneType'" at time.sleep(get_interval()).
+      # 7.x only deprecates MISP_INTERVAL, so both settings stay.
+      - MISP_INTERVAL=5
+      - CONNECTOR_LOG_LEVEL=error
+      # --- MISP endpoint (internal name; self-signed cert -> no verify) ---
+      - MISP_URL=https://misp-core
+      - MISP_REFERENCE_URL=https://127.0.0.1:${MISP_PORT}
+      - MISP_KEY=${MISP_ADMIN_KEY}
+      - MISP_SSL_VERIFY=false
+      - MISP_DATETIME_ATTRIBUTE=timestamp
+      # --- what to import ---
+      # lab events are unpublished and distribution 0 (org only), so both
+      # filters have to be widened or nothing is ever imported
+      - MISP_IMPORT_ONLY_PUBLISHED=false
+      - MISP_IMPORT_DISTRIBUTION_LEVELS=0,1,2,3
+      - MISP_IMPORT_THREAT_LEVELS=1,2,3,4
+      - MISP_IMPORT_FROM_DATE=2020-01-01
+      - MISP_IMPORT_WITH_ATTACHMENTS=false
+      - MISP_IMPORT_TO_IDS_NO_SCORE=40
+      - MISP_IMPORT_UNSUPPORTED_OBSERVABLES_AS_TEXT=false
+      # --- what to create in OpenCTI ---
+      - MISP_CREATE_REPORTS=true
+      - MISP_REPORT_TYPE=misp-event
+      - MISP_CREATE_INDICATORS=true
+      - MISP_CREATE_OBSERVABLES=true
+      - MISP_CREATE_OBJECT_OBSERVABLES=true
+      - MISP_CREATE_TAGS_AS_LABELS=true
+      # tags -> "indicates" links to the seeded threats. Keep this spelling: the
+      # 7.x connector's settings read it as the alias of guess_threats_from_tags
+      - MISP_GUESS_THREAT_FROM_TAGS=true
+      - MISP_AUTHOR_FROM_TAGS=false
+    mem_limit: 512m
+    depends_on:
+      opencti:   { condition: service_healthy }
+      misp-core: { condition: service_healthy }   # it exits if MISP does not answer at start
+    # frontend reaches misp-core, backend reaches rabbitmq
+    networks: [backend, frontend]
+    restart: "no"    # heavy profile: no auto-start after host reboot

@@ -1,0 +1,339 @@
+# ============================================================
+# HEX Platform — CORE stack
+# Storage + Processing + Kibana + Collectors.
+# Security baseline: loopback-only ports, internal networks,
+# mem limits, healthchecks, auth enabled.
+# Bring up:  docker compose up -d
+# Validate:  docker compose config
+# ============================================================
+
+name: osint-lab
+
+# ---------------- networks ----------------
+networks:
+  frontend:              # UI-facing; ports published on 127.0.0.1 only
+    driver: bridge
+  backend:               # storage plane; no host route
+    driver: bridge
+    internal: true
+  collection:            # collectors -> storage; no host route
+    driver: bridge
+    internal: true
+  egress_clients:        # collectors and alerter -> the egress proxy; no route of its own
+    driver: bridge
+    internal: true
+  egress_out:            # the egress proxy's route out; nothing else joins it
+    driver: bridge
+
+# ---------------- volumes ----------------
+volumes:
+  collector_spool:
+  es_data:
+  mongo_data:
+  minio_data:
+  nifi2_conf:
+  nifi2_state:
+  nifi2_repo:
+  redis_data:
+
+services:
+
+  # ======================= STORAGE =======================
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ES_VERSION}
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false   # loopback lab; TLS added in Phase 2
+      - xpack.license.self_generated.type=basic
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ES_JAVA_OPTS=-Xms${ES_HEAP} -Xmx${ES_HEAP}
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile:  { soft: 65536, hard: 65536 }
+    mem_limit: 2g
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      # $$ leaves the expansion to the container's shell: with a single $, Compose
+      # writes the password into the container's configuration and every exec event
+      test: ["CMD-SHELL", "curl -s -u elastic:$$ELASTIC_PASSWORD http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    networks: [backend]
+    restart: unless-stopped
+
+  # one-shot: kibana_system's password, and the service accounts with their roles
+  es-setup:
+    image: curlimages/curl:8.10.1
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - KIBANA_SYSTEM_PASSWORD=${KIBANA_SYSTEM_PASSWORD}
+      - NIFI_ES_PASSWORD=${NIFI_ES_PASSWORD}
+      - ALERTER_ES_PASSWORD=${ALERTER_ES_PASSWORD}
+    volumes:
+      - ./elasticsearch/setup.sh:/setup.sh:ro
+      - ./elasticsearch/templates:/templates:ro
+    entrypoint: ["/bin/sh", "/setup.sh"]
+    networks: [backend]
+    restart: "no"
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${KIBANA_VERSION}
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+      es-setup:      { condition: service_completed_successfully }
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_SYSTEM_PASSWORD}
+      - XPACK_SECURITY_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
+      - SERVER_PUBLICBASEURL=http://127.0.0.1:${KIBANA_PORT}
+    mem_limit: 1500m
+    ports:
+      - "${BIND_ADDR}:${KIBANA_PORT}:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 20s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+    networks: [backend, frontend]
+    restart: unless-stopped
+
+  mongodb:
+    image: mongo:${MONGO_VERSION}
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD}
+      - MONGO_INITDB_DATABASE=${MONGO_DB}
+    mem_limit: 1g
+    volumes:
+      - mongo_data:/data/db
+      - ./mongodb/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD","mongosh","--quiet","--eval","db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks: [backend, collection]
+    restart: unless-stopped
+
+  # MinIO comes from quay.io: on 2026-09-11 MinIO deleted minio/minio and
+  # minio/mc from Docker Hub, and a fresh install could no longer pull them.
+  # Checked on 2026-09-21: the quay.io images have the same digests as the ones
+  # the lab ran until then. The project itself was archived on 2026-04-25 and
+  # gets no fixes; replacing it is part of Phase 2 (docs/team-deployment.md).
+  minio:
+    image: quay.io/minio/minio:${MINIO_VERSION}
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    mem_limit: 512m
+    volumes:
+      - minio_data:/data
+    ports:
+      - "${BIND_ADDR}:${MINIO_API_PORT}:9000"
+      - "${BIND_ADDR}:${MINIO_CONSOLE_PORT}:9001"
+    healthcheck:
+      test: ["CMD","mc","ready","local"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks: [backend, frontend, collection]
+    restart: unless-stopped
+
+  # one-shot: create buckets
+  minio-setup:
+    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z   # the minio/mc:latest the lab ran (same digest)
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    entrypoint: ["/bin/sh","-c"]
+    command:
+      - >
+        mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" &&
+        mc mb -p local/raw-data local/real-raw-data local/normalized-data local/reports local/evidence &&
+        echo 'buckets ready';
+    networks: [backend]
+    restart: "no"
+
+  redis:
+    image: redis:${REDIS_VERSION}
+    command: ["redis-server","--save","60","1","--appendonly","no"]
+    # Redis stores the OpenCTI change stream and needs fork headroom for BGSAVE.
+    mem_limit: 1g
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [backend]
+    restart: unless-stopped
+
+  # ======================= PROCESSING =======================
+
+  nifi:
+    image: apache/nifi:${NIFI_VERSION}
+    environment:
+      - NIFI_WEB_HTTPS_PORT=8443
+      - NIFI_WEB_HTTPS_HOST=0.0.0.0            # bind all interfaces (else only container-hostname iface)
+      - NIFI_WEB_PROXY_HOST=127.0.0.1:${NIFI_WEB_PORT},localhost:${NIFI_WEB_PORT}   # allow browser/host-header via loopback
+      - SINGLE_USER_CREDENTIALS_USERNAME=${NIFI_USERNAME}
+      - SINGLE_USER_CREDENTIALS_PASSWORD=${NIFI_PASSWORD}
+      - NIFI_JVM_HEAP_INIT=${NIFI_HEAP}
+      - NIFI_JVM_HEAP_MAX=${NIFI_HEAP}
+    mem_limit: 2g
+    volumes:
+      - nifi2_conf:/opt/nifi/nifi-current/conf
+      - nifi2_state:/opt/nifi/nifi-current/state
+      - nifi2_repo:/opt/nifi/nifi-current/repositories
+      - ./nifi/flows:/opt/nifi/flows:ro
+    # the flow writes as nifi_writer as soon as it starts; before es-setup has run,
+    # or while Elasticsearch is still starting, that login fails (401) and the batch
+    # goes to dead-letter. Seen after host restarts on 2026-10-01, -03 and -04.
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+      es-setup: { condition: service_completed_successfully }
+      mongodb: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports:
+      - "${BIND_ADDR}:${NIFI_WEB_PORT}:8443"
+    healthcheck:
+      test: ["CMD-SHELL","curl -ksf https://localhost:8443/nifi/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    networks: [backend, frontend, collection]
+    restart: unless-stopped
+
+  # ======================= COLLECTION =======================
+  # Every collector runs here (rss, telegram) — OFF until
+  # COLLECTOR_<NAME>_ENABLED=true. Dark-web collectors live in experimental/.
+  collectors:
+    build:
+      context: .
+      dockerfile: collectors/Dockerfile
+    image: osint-collectors:latest
+    # an init as PID 1 passes `docker stop`'s SIGTERM on; Python as PID 1
+    # ignores it and is killed after 10 s (exit 137, which reads as out of memory)
+    init: true
+    volumes:
+      - collector_spool:/var/spool/ingest   # survives restarts if MinIO is down
+    environment:
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017
+      - MONGO_DB=${MONGO_DB}
+      - DATA_MODE=${DATA_MODE:-real}         # which stores (ingestion/datamode.py)
+      - INGEST_SPOOL_DIR=/var/spool/ingest
+      # --- rss ---
+      - COLLECTOR_RSS_ENABLED=${COLLECTOR_RSS_ENABLED:-false}
+      - COLLECTOR_RSS_FEEDS=${COLLECTOR_RSS_FEEDS:-}
+      - COLLECTOR_RSS_INTERVAL_SECONDS=${COLLECTOR_RSS_INTERVAL_SECONDS:-1800}
+      # --- telegram ---
+      - COLLECTOR_TELEGRAM_ENABLED=${COLLECTOR_TELEGRAM_ENABLED:-false}
+      - COLLECTOR_TELEGRAM_INTERVAL_SECONDS=${COLLECTOR_TELEGRAM_INTERVAL_SECONDS:-300}
+      - COLLECTOR_TELEGRAM_CHANNELS=${COLLECTOR_TELEGRAM_CHANNELS:-}
+      - COLLECTOR_TELEGRAM_KEEP_MESSAGE_TEXT=${COLLECTOR_TELEGRAM_KEEP_MESSAGE_TEXT:-false}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      # the only way out is the egress proxy (--profile egress), and only to
+      # the hosts in egress/allowed-hosts.txt
+      - HTTPS_PROXY=http://egress:3128
+      - NO_PROXY=localhost,127.0.0.1,minio,mongodb,elasticsearch,nifi,misp-core
+    mem_limit: 512m
+    depends_on:
+      minio: { condition: service_healthy }
+      mongodb: { condition: service_healthy }
+    networks: [collection, egress_clients]
+    restart: unless-stopped
+
+  # Egress proxy — only started with `--profile egress`. Without it nothing in
+  # the lab has a route out. With it, collectors and the alerter reach only the
+  # hosts in egress/allowed-hosts.txt (Telegram, Slack, your SMTP server), as
+  # HTTPS or SMTP-over-TLS tunnels, and never an address inside the lab.
+  egress:
+    build:
+      context: .
+      dockerfile: egress/Dockerfile
+    image: osint-egress:latest
+    profiles: ["egress"]
+    volumes:
+      - ./egress/allowed-hosts.txt:/etc/squid/allowed-hosts.txt:ro   # edit, then restart egress
+    mem_limit: 128m
+    networks: [egress_clients, egress_out]   # no published port
+    restart: unless-stopped
+
+  # ======================= ALERTING =======================
+  # Rules over what the pipeline stored (alerting/alerter.py), written to
+  # ti-alerts and shown on the Kibana "TI Lab · Alerts" dashboard. New alerts
+  # can also go to a Telegram chat (ALERT_TELEGRAM_*, through the egress proxy).
+  alerter:
+    build:
+      context: .
+      dockerfile: alerting/Dockerfile
+    image: osint-alerter:latest
+    init: true                  # clean stop on SIGTERM; see collectors
+    environment:
+      - ES_URL=http://elasticsearch:9200
+      - ES_USER=ti_alerter                   # role ti_alerter: read ti-indicators, add ti-alerts
+      - ES_PASSWORD=${ALERTER_ES_PASSWORD}
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017
+      - MONGO_DB=${MONGO_DB}
+      - DATA_MODE=${DATA_MODE:-real}
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+      - ALERT_INTERVAL_SECONDS=${ALERT_INTERVAL_SECONDS:-60}
+      - ALERT_BACKFILL_HOURS=${ALERT_BACKFILL_HOURS:-1}
+      # "A+B" = both names, "A,B" = either; see alerting/README.md
+      - ALERT_WATCHLIST=${ALERT_WATCHLIST:-}
+      - ALERT_CRITICAL_MIN_CONFIDENCE=${ALERT_CRITICAL_MIN_CONFIDENCE:-90}
+      # --- delivery: each channel is off until its ALERT_*_ENABLED=true ---
+      - ALERT_NOTIFY_MAX_PER_PASS=${ALERT_NOTIFY_MAX_PER_PASS:-10}
+      - ALERT_LANGUAGE=${ALERT_LANGUAGE:-en}          # en | ar: the words of delivered alerts
+      # daily report to the same channels: hour in UTC, and the offset its times are shown in
+      - ALERT_DAILY_REPORT_HOUR=${ALERT_DAILY_REPORT_HOUR:-6}
+      - ALERT_REPORT_UTC_OFFSET=${ALERT_REPORT_UTC_OFFSET:-3}
+      - ALERT_TELEGRAM_ENABLED=${ALERT_TELEGRAM_ENABLED:-false}
+      - ALERT_TELEGRAM_CHAT_ID=${ALERT_TELEGRAM_CHAT_ID:-}
+      - ALERT_TELEGRAM_MIN_SEVERITY=${ALERT_TELEGRAM_MIN_SEVERITY:-high}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - ALERT_SLACK_ENABLED=${ALERT_SLACK_ENABLED:-false}
+      - ALERT_SLACK_MIN_SEVERITY=${ALERT_SLACK_MIN_SEVERITY:-high}
+      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL:-}
+      - ALERT_EMAIL_ENABLED=${ALERT_EMAIL_ENABLED:-false}
+      - ALERT_EMAIL_MIN_SEVERITY=${ALERT_EMAIL_MIN_SEVERITY:-high}
+      - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-}
+      - ALERT_EMAIL_TO=${ALERT_EMAIL_TO:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      # the only way out is the egress proxy (--profile egress), and only to
+      # the hosts in egress/allowed-hosts.txt
+      - HTTPS_PROXY=http://egress:3128
+      - NO_PROXY=localhost,127.0.0.1,minio,mongodb,elasticsearch,nifi,misp-core
+    mem_limit: 128m
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+      mongodb: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    networks: [backend, egress_clients]   # storage, plus the egress proxy when it runs
+    restart: unless-stopped

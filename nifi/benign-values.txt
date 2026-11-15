@@ -1,0 +1,64 @@
+# Known-benign values for the real-data gate (DATA_MODE=real).
+# A value listed here, or a subdomain of a listed domain, is not stored as an
+# indicator: it goes to real-raw-data/filtered/ instead, and raises no alert.
+# One per line: an IPv4 address, a domain, or a hash. Start of a MISP-style
+# warning list, not a complete one. Change it, then .\scripts\nifi_deploy.ps1
+
+# public DNS resolvers
+8.8.8.8
+8.8.4.4
+1.1.1.1
+1.0.0.1
+9.9.9.9
+149.112.112.112
+208.67.222.222
+208.67.220.220
+4.2.2.1
+4.2.2.2
+
+# large platforms, CDNs and references that security articles link to.
+# t.me is NOT here: a link to a Telegram channel (a leak channel, say) is intelligence.
+google.com
+googleapis.com
+gstatic.com
+youtube.com
+youtu.be
+microsoft.com
+windows.com
+windowsupdate.com
+office.com
+live.com
+apple.com
+icloud.com
+amazon.com
+amazonaws.com
+cloudflare.com
+akamai.net
+akamaihd.net
+github.com
+githubusercontent.com
+twitter.com
+x.com
+t.co
+facebook.com
+instagram.com
+linkedin.com
+wikipedia.org
+mozilla.org
+w3.org
+schema.org
+virustotal.com
+mitre.org
+nist.gov
+cisa.gov
+telegram.org
+ahmia.fi
+torproject.org
+wordpress.com
+wordpress.org
+feedburner.com
+gravatar.com
+
+# hashes of empty content
+d41d8cd98f00b204e9800998ecf8427e
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

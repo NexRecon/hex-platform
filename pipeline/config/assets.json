@@ -1,0 +1,9 @@
+{
+  "_comment": "HAND-MAINTAINED. Put here only what LeakRadar does NOT already monitor: your company's trading name, internal project words, CVEs of products you actually run. Domains, IPs and emails you monitor at LeakRadar arrive automatically in assets.leakradar.json beside this file - do not repeat them here. Domains match subdomains automatically. Save as UTF-8 WITHOUT BOM (VS Code, not Notepad).",
+  "domains": [],
+  "ips": [],
+  "emails": [],
+  "brands": [],
+  "keywords": [],
+  "cves": []
+}

@@ -1,0 +1,74 @@
+{
+  "index_patterns": [
+    "ti-real-observables*"
+  ],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "observable_id": {
+          "type": "keyword"
+        },
+        "type": {
+          "type": "keyword"
+        },
+        "value": {
+          "type": "keyword"
+        },
+        "first_seen": {
+          "type": "date"
+        },
+        "last_seen": {
+          "type": "date"
+        },
+        "source": {
+          "type": "keyword"
+        },
+        "collector": {
+          "type": "keyword"
+        },
+        "sightings": {
+          "type": "integer"
+        },
+        "ingested_at": {
+          "type": "date"
+        },
+        "tags": {
+          "type": "keyword"
+        },
+        "severity": {
+          "type": "keyword"
+        },
+        "confidence": {
+          "type": "integer"
+        },
+        "threat_actor": {
+          "type": "keyword"
+        },
+        "malware": {
+          "type": "keyword"
+        },
+        "campaign": {
+          "type": "keyword"
+        },
+        "mitre_technique": {
+          "type": "keyword"
+        },
+        "lab": {
+          "type": "boolean"
+        },
+        "tlp": {
+          "type": "keyword"
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Observables from real sources (DATA_MODE=real), through the real-data gate. Never holds lab data.",
+    "lab": false
+  }
+}

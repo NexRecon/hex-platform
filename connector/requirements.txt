@@ -1,0 +1,7 @@
+# pycti MUST match the OpenCTI platform version (OPENCTI_VERSION in .env).
+# Mismatched versions fail at connector registration.
+pycti==6.2.18
+pika==1.3.2
+# Backs compat/magic.py, which stands in for python-magic so the image needs no
+# libmagic system library (and therefore no apt at build time).
+puremagic==2.2.0

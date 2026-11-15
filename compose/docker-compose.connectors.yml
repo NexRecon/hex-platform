@@ -1,0 +1,286 @@
+# ============================================================
+# OFFICIAL OPENCTI CONNECTORS — what fills the welcome dashboard.
+#
+# Started with scripts/start-cti.ps1, never by `up -d` on its own: every
+# service here carries a `profiles:` key, so compose ignores all of them
+# unless a profile is named. On a 16 GB host that is the difference between
+# adding one container and adding seven.
+#
+#   .\scripts\start-cti.ps1 base    reference data  (run this FIRST, once)
+#   .\scripts\start-cti.ps1 map     the two map widgets      (no API key)
+#   .\scripts\start-cti.ps1 vuln    CVE + KEV                (one free key)
+#   .\scripts\start-cti.ps1 otx     AlienVault OTX           (one free key)
+#   .\scripts\start-cti.ps1 attack  MITRE ATT&CK  (26k objects — run alone)
+#
+# WHY THE HOMEPAGE MAP IS EMPTY, AND WHAT ACTUALLY FILLS IT
+# --------------------------------------------------------
+# "Targeted countries (3 last months)" counts STIX `targets` relationships
+# pointing at a Country, over a fixed three-month window. Verified against the
+# 6.2.18 source, three things follow:
+#
+#   * MITRE ATT&CK will NEVER fill it. Its 26,086 objects contain no Location
+#     at all, and its relationship vocabulary is uses / mitigates / detects /
+#     subtechnique-of / revoked-by / attributed-to. No `targets`.
+#   * The OpenCTI Datasets connector will not fill it either. It ships the 250
+#     Country entities — which the others need in order to resolve a country by
+#     name — but its own relationships are `located-at` only.
+#   * OUR OWN LEAK DATA CANNOT FILL IT, and must not be made to. A leaked
+#     credential for one of our hosts is not "an actor targets Syria". Writing
+#     `targets` edges from leaks would put fabricated threat intelligence in
+#     front of whoever reads this dashboard.
+#
+# The three connectors below that DO emit intrusion-set/threat-actor →
+# `targets` → Country are ransomwarelive, malpedia and alienvault. The first
+# two need no account at all.
+#
+# The three-month window also means a backfill is not automatically visible:
+# relationships dated outside it populate the graph but not the widget.
+#
+# VERSION PINNING
+# ---------------
+# Every image is pinned to 6.2.18, matching OPENCTI_VERSION. There is no
+# documented compatibility rule, but at tag 6.2.18 every connector pins
+# `pycti==6.2.18`, and pycti talks to the platform's GraphQL API. A mismatch
+# is the thing that breaks. The platform here is a locally patched 6.2.18
+# image, so this must not drift.
+# ============================================================
+name: osint-lab
+
+x-connector: &connector
+  restart: unless-stopped
+  mem_limit: 384m
+  # backend reaches OpenCTI and RabbitMQ; egress reaches the feeds. `backend`
+  # is internal:true, so a connector on it alone resolves opencti fine and then
+  # cannot fetch a single byte of threat intel.
+  networks: [backend, egress]
+  depends_on:
+    opencti:
+      condition: service_healthy
+
+x-opencti-env: &opencti-env
+  OPENCTI_URL: http://opencti:8080
+  OPENCTI_TOKEN: ${OPENCTI_ADMIN_TOKEN}
+  CONNECTOR_LOG_LEVEL: ${CONNECTOR_LOG_LEVEL:-info}
+
+services:
+
+  # --- 1. reference data -------------------------------------------------
+  # Run this first and let it finish. It creates the Country entities that
+  # malpedia and ransomwarelive look up BY NAME when they attach a `targets`
+  # relationship. Without them those lookups miss and the map stays empty even
+  # though the connectors are running.
+  connector-datasets:
+    <<: *connector
+    image: opencti/connector-opencti:${OPENCTI_VERSION}
+    profiles: ["base", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_DATASETS_ID:-41cf6282-de65-469f-bc79-e8bee3ab1a2d}
+      CONNECTOR_NAME: OpenCTI Datasets
+      CONNECTOR_SCOPE: marking-definition,identity,location
+      CONNECTOR_CONFIDENCE_LEVEL: "100"
+      CONNECTOR_UPDATE_EXISTING_DATA: "true"
+      CONNECTOR_RUN_AND_TERMINATE: "false"
+      CONFIG_SECTORS_FILE_URL: https://raw.githubusercontent.com/OpenCTI-Platform/datasets/master/data/sectors.json
+      CONFIG_GEOGRAPHY_FILE_URL: https://raw.githubusercontent.com/OpenCTI-Platform/datasets/master/data/geography.json
+      CONFIG_COMPANIES_FILE_URL: https://raw.githubusercontent.com/OpenCTI-Platform/datasets/master/data/companies.json
+      CONFIG_REMOVE_CREATOR: "false"
+      CONFIG_INTERVAL: "7"
+
+  # --- 2. the map, without any account -----------------------------------
+  # ransomware.live is the strongest single source for this dashboard: it
+  # creates the victim organization, its sector, its country, AND
+  # threat-actor/intrusion-set -> targets -> each of those. That is both
+  # "Targeted countries" and "Most targeted victims" from one free feed.
+  #
+  # PULL_HISTORY stays false. Upstream's own compose says: "it is not
+  # recommended to set it to true as there will a large influx of data."
+  #
+  # ⚠ UNVERIFIED: its country lookup matches an existing Location by NAME while
+  # the feed supplies 2-letter codes, so it may create a Location literally
+  # named "FR" with no location_type instead of resolving to France. Check the
+  # first run: if the map fills with 2-letter names, that is this. The fix is
+  # ours to make, not a reason to leave the widget empty.
+  # ⚠ RUNS A LOCALLY PATCHED IMAGE, NOT THE UPSTREAM ONE.
+  #
+  # Upstream 6.2.18 parses ransomware.live's dates with a single pinned format,
+  # "%Y-%m-%d %H:%M:%S.%f". The API now returns ISO-8601 with an offset
+  # ('2026-10-03T14:05:35.886097+00:00'), so every record raises ValueError
+  # inside the one try/except wrapping the whole item loop. Observed live: the
+  # batch is discarded, the connector logs "No new data to process", stores
+  # last_run and reports a SUCCESSFUL run. Nothing red, nothing imported.
+  #
+  # connectors-custom/ransomwarelive/ patches the three call sites, fail-closed
+  # (see its patch_dates.py). The pin stays at 6.2.18 because pycti is coupled
+  # to the platform's GraphQL API; bumping the connector to pick up an upstream
+  # fix would bump pycti too.
+  #
+  #   build it once:  docker compose -f docker-compose.yml \
+  #     -f compose/docker-compose.ti.yml \
+  #     -f compose/docker-compose.connectors.yml build connector-ransomwarelive
+  connector-ransomwarelive:
+    <<: *connector
+    image: osint-connector-ransomwarelive:${OPENCTI_VERSION}-dateparse-v1
+    build:
+      # `.` is the PROJECT directory (the dir of the first -f file, the repo
+      # root), not this file's directory. Same shape as geography.yml, which
+      # is known to build correctly.
+      context: .
+      dockerfile: connectors-custom/ransomwarelive/Dockerfile
+    profiles: ["map", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_RANSOMWARELIVE_ID:-98436e73-4b34-421d-8654-10335d5c36d9}
+      CONNECTOR_NAME: Ransomware.live
+      CONNECTOR_SCOPE: identity,attack-pattern,course-of-action,intrusion-set,malware,tool,report
+      CONNECTOR_CONFIDENCE_LEVEL: "100"
+      CONNECTOR_UPDATE_EXISTING_DATA: "false"
+      CONNECTOR_PULL_HISTORY: "false"
+      CONNECTOR_HISTORY_START_YEAR: "2023"
+      CONNECTOR_RUN_EVERY: ${RANSOMWARELIVE_RUN_EVERY:-30m}
+
+  # Malpedia needs no account whatsoever. Leaving the auth key empty gets the
+  # TLP:WHITE subset, which still carries intrusion-set -> targets -> Country
+  # from the MISP-galaxy suspected-victims data.
+  #
+  # NOTE the upstream sample writes this key as "MALPEDIA_AUTH_KEY= # Empty key
+  # only fetches TLP:WHITE information" — copied literally that sets the key to
+  # the comment text rather than to nothing. It is empty here on purpose.
+  connector-malpedia:
+    <<: *connector
+    image: opencti/connector-malpedia:${OPENCTI_VERSION}
+    profiles: ["map", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_MALPEDIA_ID:-101ef2c4-f3f5-4935-bb4d-655adfc6f7d4}
+      CONNECTOR_NAME: Malpedia
+      CONNECTOR_SCOPE: malpedia
+      CONNECTOR_EXPOSE_METRICS: "false"
+      MALPEDIA_AUTH_KEY: ""
+      MALPEDIA_INTERVAL_SEC: "86400"
+      # This gates the intrusion sets, and with them every `targets` edge.
+      MALPEDIA_IMPORT_INTRUSION_SETS: "true"
+      MALPEDIA_IMPORT_YARA: "true"
+      MALPEDIA_CREATE_INDICATORS: "true"
+      MALPEDIA_CREATE_OBSERVABLES: "true"
+
+  # --- 3. vulnerabilities ------------------------------------------------
+  # The CVE catalog, as OpenCTI entities rather than a second copy in Mongo.
+  # Sets x_opencti_base_score / x_opencti_base_severity / x_opencti_attack_vector
+  # and the three impact fields — CVSS v3.1 only, which is what this connector
+  # filters on.
+  #
+  # PULL_HISTORY stays false: true means every CVE since 2019, in 2000-record
+  # pages. Turn it on deliberately, once, when the platform is otherwise idle.
+  connector-cve:
+    <<: *connector
+    image: osint-connector-cve:${OPENCTI_VERSION}-bounded-v1
+    build:
+      context: ./connectors-custom/cve-bounded
+      dockerfile: Dockerfile
+    mem_limit: 1g
+    profiles: ["vuln", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_CVE_ID:-271d9c18-eb75-4c28-aa38-3aa1b2cecbde}
+      CONNECTOR_NAME: Common Vulnerabilities and Exposures
+      CONNECTOR_SCOPE: identity,vulnerability
+      CONNECTOR_RUN_AND_TERMINATE: "false"
+      CVE_BASE_URL: https://services.nvd.nist.gov/rest/json/cves
+      # NOT ${NVD_API_KEY:?...}. `profiles:` does not scope interpolation:
+      # docker compose expands every variable in the WHOLE file before it
+      # selects a profile, so a `:?` here made the key-free `base` and `map`
+      # stages fail too. The "you need a key" check lives in start-cti.ps1's
+      # Require-Key, which runs before compose and prints the signup URL.
+      CVE_API_KEY: ${NVD_API_KEY:-}
+      CVE_INTERVAL: "2"
+      CVE_MAX_DATE_RANGE: "120"
+      CVE_MAINTAIN_DATA: "true"
+      CVE_PULL_HISTORY: ${CVE_PULL_HISTORY:-false}
+      CVE_HISTORY_START_YEAR: "2019"
+
+  # CISA's Known Exploited Vulnerabilities. No key.
+  #
+  # ⚠ IT APPLIES NO LABEL AND NO "known exploited" ATTRIBUTE. Verified in the
+  # 6.2.18 source: it creates the Vulnerability, a vendor Identity and a
+  # Software, and the only thing distinguishing a KEV entry is the TLP and the
+  # author identity. So "known exploitation raises the priority" is NOT
+  # available out of the box — we derive that label ourselves.
+  connector-cisa-kev:
+    <<: *connector
+    image: opencti/connector-cisa-known-exploited-vulnerabilities:${OPENCTI_VERSION}
+    profiles: ["vuln", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_CISAKEV_ID:-d3e6761f-c31f-44da-a6bf-89eceae95f3d}
+      CONNECTOR_NAME: CISA Known Exploited Vulnerabilities
+      CONNECTOR_SCOPE: cisa
+      CONNECTOR_RUN_AND_TERMINATE: "false"
+      CISA_CATALOG_URL: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+      CISA_CREATE_INFRASTRUCTURES: "false"
+      CISA_TLP: "TLP:CLEAR"
+      CISA_INTERVAL: "2"
+
+  # --- 4. AlienVault OTX (free account key) ------------------------------
+  # Reports, indicators, malware, intrusion sets, and intrusion-set -> targets
+  # -> Country and -> Sector. The widest single free source here.
+  #
+  # ENABLE_RELATIONSHIPS=true is what gates every `targets` edge. With it off
+  # the connector still ingests, the dashboard still looks busy, and the map
+  # stays empty.
+  #
+  # PULSE_START_TIMESTAMP: the upstream sample says 2022-05-01 and warns "Could
+  # be a lot of pulses!". The map only counts the last three months, so an old
+  # start date costs a large import and buys nothing for that widget. Default
+  # here is recent; widen it deliberately.
+  connector-alienvault:
+    <<: *connector
+    image: opencti/connector-alienvault:${OPENCTI_VERSION}
+    profiles: ["otx", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_ALIENVAULT_ID:-159e36a6-ee30-4db5-ac46-3a09faf7dcfb}
+      CONNECTOR_NAME: AlienVault
+      CONNECTOR_SCOPE: alienvault
+      ALIENVAULT_BASE_URL: https://otx.alienvault.com
+      # See the note on CVE_API_KEY: a `:?` default here blocks every stage,
+      # not just this one. Require-Key in start-cti.ps1 enforces the key.
+      ALIENVAULT_API_KEY: ${OTX_API_KEY:-}
+      ALIENVAULT_TLP: White
+      ALIENVAULT_CREATE_OBSERVABLES: "true"
+      ALIENVAULT_CREATE_INDICATORS: "true"
+      ALIENVAULT_PULSE_START_TIMESTAMP: ${OTX_PULSE_START:-2026-07-01T00:00:00}
+      ALIENVAULT_REPORT_TYPE: threat-report
+      ALIENVAULT_REPORT_STATUS: New
+      ALIENVAULT_GUESS_MALWARE: "true"
+      ALIENVAULT_GUESS_CVE: "true"
+      ALIENVAULT_EXCLUDED_PULSE_INDICATOR_TYPES: FileHash-MD5,FileHash-SHA1
+      ALIENVAULT_ENABLE_RELATIONSHIPS: "true"
+      ALIENVAULT_ENABLE_ATTACK_PATTERNS_INDICATES: "false"
+      ALIENVAULT_INTERVAL_SEC: "1800"
+
+  # --- 5. MITRE ATT&CK ---------------------------------------------------
+  # 26,086 objects and ~21,000 relationships in one bundle: by far the heaviest
+  # import here, and the one that spikes Elasticsearch and the worker. Run it
+  # on its own profile, once, with nothing else importing.
+  #
+  # It fills the Intrusion sets / Malware counters, "Relationships created" and
+  # the attack-pattern graph. It does NOT touch either map widget.
+  connector-mitre:
+    <<: *connector
+    image: opencti/connector-mitre:${OPENCTI_VERSION}
+    mem_limit: 768m
+    profiles: ["attack", "all"]
+    environment:
+      <<: *opencti-env
+      CONNECTOR_ID: ${CONNECTOR_MITRE_ID:-9dac18b6-a10a-43de-829e-92eaf8a2318c}
+      CONNECTOR_NAME: MITRE Datasets
+      CONNECTOR_SCOPE: tool,report,malware,identity,campaign,intrusion-set,attack-pattern,course-of-action,x-mitre-data-source,x-mitre-data-component,x-mitre-matrix,x-mitre-tactic,x-mitre-collection
+      CONNECTOR_RUN_AND_TERMINATE: "false"
+      MITRE_REMOVE_STATEMENT_MARKING: "true"
+      MITRE_INTERVAL: "7"
+
+networks:
+  egress:
+    driver: bridge
+    # deliberately NOT internal: these containers must reach the feeds.

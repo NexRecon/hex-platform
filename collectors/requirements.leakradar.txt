@@ -1,0 +1,12 @@
+# LeakRadar collector dependencies.
+# The API client uses urllib from the standard library on purpose -- one less
+# dependency in a container that handles credentials.
+pika==1.3.2
+pymongo==4.8.0
+pycti==6.2.18
+
+# Backs compat/magic.py, which stands in for python-magic because
+# libmagic (a system library) is not available in this image. pycti imports
+# `magic` at module load, so without this the approval watcher cannot start.
+puremagic==2.2.0
+cryptography==46.0.5

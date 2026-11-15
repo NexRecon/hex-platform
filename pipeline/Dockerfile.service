@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+# Pipeline SERVICE image (long-running consumer).
+# Not to be confused with pipeline/Dockerfile, which builds the one-shot seeder.
+# Build from project root:
+#   docker build -t osint-pipeline -f pipeline/Dockerfile.service .
+FROM python:3.12-slim
+
+LABEL org.opencontainers.image.title="osint-pipeline" \
+      org.opencontainers.image.description="Normalization, enrichment and risk scoring between collectors and OpenCTI"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Dependencies first so code edits do not invalidate the pip layer.
+COPY pipeline/requirements.service.txt /app/requirements.txt
+COPY build-wheels /wheels
+ARG OFFLINE_BUILD=0
+RUN if [ "$OFFLINE_BUILD" = "1" ]; then pip install --no-index --find-links=/wheels --no-cache-dir -r /app/requirements.txt; else pip install --no-cache-dir -r /app/requirements.txt; fi
+
+COPY pipeline/app /app/app
+COPY shared/platform_common /app/platform_common
+COPY pipeline/config /app/config
+# tools/ and tests/ are kept in the image on purpose: RabbitMQ sits on the
+# internal `backend` network with no published port, so test events have to be
+# published from inside a container:
+#   docker compose exec pipeline-service python tools/send_test_event.py
+COPY pipeline/tools /app/tools
+COPY pipeline/tests /app/tests
+
+RUN useradd --create-home --uid 10001 pipeline && chown -R pipeline:pipeline /app
+USER pipeline
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import app.main" || exit 1
+
+CMD ["python", "-m", "app.main"]

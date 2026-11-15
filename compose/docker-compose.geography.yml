@@ -1,0 +1,25 @@
+name: osint-lab
+services:
+  opencti:
+    image: osint-opencti:6.2.18-geography-v1
+    build:
+      context: .
+      dockerfile: opencti-custom/Dockerfile
+  geography-sync:
+    image: osint-reporting:local
+    command: ["python", "geography/sync.py"]
+    environment:
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      - MONGO_DB=${MONGO_DB}
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_ADMIN_TOKEN}
+      - PYTHONPATH=/app
+    networks: [backend]
+    mem_limit: 256m
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "python", "geography/health.py"]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 3

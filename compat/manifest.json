@@ -1,0 +1,87 @@
+{
+  "_README": [
+    "سجل الارتباطات الخارجية للمنصة. ملف واحد يعرف كل شيء يمكن أن تكسره ترقية.",
+    "scripts/compat.ps1 يقرأ هذا الملف ويتحقق من كل بند مقابل المنصة الحية.",
+    "عدّل هنا، لا داخل السكربت. أي سطر تضيفه يُفحص تلقائياً."
+  ],
+
+  "platform": {
+    "env_var": "OPENCTI_VERSION",
+    "verified_against": "6.2.18",
+    "note": "verified_against هو الإصدار الذي فُحصت عليه كل الحقول أدناه فعلياً."
+  },
+
+  "images": [
+    {
+      "service": "opencti",
+      "file": "compose/docker-compose.geography.yml",
+      "base": "opencti/platform",
+      "pinning": "hardcoded",
+      "risk": "لا يتبع OPENCTI_VERSION. ترقية .env تنقل الكونكتورات ولا تنقل المنصة."
+    },
+    {
+      "service": "connector-ransomwarelive",
+      "file": "compose/docker-compose.connectors.yml",
+      "base": "opencti/connector-ransomwarelive",
+      "pinning": "env",
+      "risk": ""
+    }
+  ],
+
+  "patches": [
+    {
+      "name": "opencti-front-geography",
+      "script": "opencti-custom/patch-front.cjs",
+      "target": "/opt/opencti/public/static/js/front-DLHELTLX.js",
+      "anchoring": "sha256 للحزمة كاملة + ثلاث مراسٍ نصية",
+      "rebase_cost": "high",
+      "why": "الحزمة مُصغّرة ومولّدة؛ أي ترقية تغيّر الاسم والمحتوى معاً."
+    },
+    {
+      "name": "ransomwarelive-dateparse",
+      "script": "connectors-custom/ransomwarelive/patch_dates.py",
+      "target": "/opt/connector/lib/ransomConn.py",
+      "anchoring": "ثلاث مراسٍ نصية، كل واحدة مرة واحدة بالضبط",
+      "rebase_cost": "low",
+      "why": "كود مصدري مقروء؛ المراسي تُعاد بسهولة."
+    }
+  ],
+
+  "graphql": [
+    { "type": "Query",        "field": "about",                              "used_by": "scripts/compat.ps1" },
+    { "type": "AppInfo",      "field": "version",                            "used_by": "scripts/compat.ps1" },
+    { "type": "Query",        "field": "connectors",                         "used_by": "scripts/compat.ps1" },
+    { "type": "Connector",    "field": "works",                              "used_by": "scripts/compat.ps1" },
+    { "type": "Work",         "field": "completed_number",                   "used_by": "scripts/compat.ps1" },
+    { "type": "Work",         "field": "tracking",                           "used_by": "scripts/compat.ps1" },
+    { "type": "WorkTracking", "field": "import_processed_number",            "used_by": "scripts/compat.ps1" },
+
+    { "type": "Query",        "field": "stixCoreRelationshipsDistribution",  "used_by": "scripts/map_status.ps1" },
+    { "type": "Distribution", "field": "value",                              "used_by": "scripts/map_status.ps1" },
+    { "type": "Query",        "field": "countries",                          "used_by": "scripts/map_status.ps1" },
+    { "type": "PageInfo",     "field": "globalCount",                        "used_by": "scripts/map_status.ps1" },
+    { "type": "Query",        "field": "me",                                 "used_by": "scripts/map_status.ps1" },
+    { "type": "MeUser",       "field": "default_time_field",                 "used_by": "scripts/map_status.ps1" },
+
+    { "type": "Query",        "field": "labels",                             "used_by": "geography/sync.py" },
+    { "type": "Query",        "field": "stixCoreRelationships",              "used_by": "geography/sync.py" },
+    { "type": "Query",        "field": "stixCyberObservables",               "used_by": "geography/sync.py" },
+    { "type": "Query",        "field": "locations",                          "used_by": "geography/sync.py" },
+    { "type": "Query",        "field": "reports",                            "used_by": "geography/sync.py" },
+    { "type": "Mutation",     "field": "stixCoreRelationshipAdd",            "used_by": "geography/sync.py" },
+    { "type": "Mutation",     "field": "countryAdd",                         "used_by": "geography/sync.py" },
+    { "type": "Mutation",     "field": "labelAdd",                           "used_by": "geography/sync.py" },
+    { "type": "Mutation",     "field": "stixCyberObservableAdd",             "used_by": "geography/sync.py" },
+    { "type": "Mutation",     "field": "stixCyberObservableEdit",            "used_by": "opencti-custom/geography.js" }
+  ],
+
+  "empty_run": {
+    "consecutive_threshold": 3,
+    "look_back_runs": 8,
+    "note": [
+      "كونكتور ينهي دورته بحالة complete وبصفر كائنات معالَجة ليس بالضرورة معطلاً:",
+      "قد لا يكون لدى المصدر جديد. لكن التكرار المتتالي هو توقيع عطل صامت —",
+      "وهذا بالضبط ما فعله ransomware.live: نجاح معلن، صفر كائنات، أسبوعاً كاملاً."
+    ]
+  }
+}

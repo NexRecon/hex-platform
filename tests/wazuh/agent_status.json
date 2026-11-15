@@ -1,0 +1,14 @@
+[
+  {"name": "the agent started - monitoring resumed",
+   "log": "ossec: Agent started: 'osint-lab-host->any'.",
+   "expect": {"rule": "100130", "level": 7}},
+  {"name": "the agent stopped cleanly",
+   "log": "ossec: Agent stopped: 'osint-lab-host->any'.",
+   "expect": {"rule": "100131", "level": 7}},
+  {"name": "the agent was lost without a clean stop",
+   "log": "ossec: Agent disconnected: 'osint-lab-host-any'.",
+   "expect": {"rule": "100132", "level": 10}},
+  {"name": "a manager start stays routine (the agent's start carries the signal)",
+   "log": "ossec: Manager started.",
+   "expect": {"rule": "502", "level": 3}}
+]

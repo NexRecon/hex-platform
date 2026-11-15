@@ -1,0 +1,113 @@
+# ============================================================
+# TI profile override - OpenCTI (+ worker + RabbitMQ)
+# MEMORY-OPTIMIZED: reuses core Elasticsearch / Redis / MinIO
+# instead of running its own (saves ~5 GB).
+#
+# Run WITH core:
+#   docker compose -f docker-compose.yml -f compose/docker-compose.ti.yml up -d
+# (or:  .\scripts\start.ps1 ti )
+#
+# NOTE: keep the SOC (Wazuh) profile stopped while this runs (16 GB limit).
+# MISP is added in a later step, run separately.
+# ============================================================
+name: osint-lab
+
+services:
+
+  rabbitmq:
+    image: rabbitmq:${RABBITMQ_VERSION}
+    environment:
+      - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD}
+      # a fixed node name keeps the same data directory when the container is
+      # recreated; the default (rabbit@<container id>) started empty each time
+      - RABBITMQ_NODENAME=rabbit01@localhost
+    mem_limit: 512m
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      # OpenCTI's message size and consumer timeout (./compose/rabbitmq.conf)
+      - ./compose/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    networks: [backend]
+    restart: "no"    # heavy profile: no auto-start after host reboot
+
+  opencti:
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=1200      # cap Node heap (16GB host)
+      - APP__PORT=8080
+      - APP__BASE_URL=http://127.0.0.1:${OPENCTI_PORT}
+      - APP__ADMIN__EMAIL=${OPENCTI_ADMIN_EMAIL}
+      - APP__ADMIN__PASSWORD=${OPENCTI_ADMIN_PASSWORD}
+      - APP__ADMIN__TOKEN=${OPENCTI_ADMIN_TOKEN}
+      # OpenCTI 7: stored credentials are encrypted with a key derived from this;
+      # it must stay the same for the life of the data (.env.example)
+      - APP__ENCRYPTION_KEY=${OPENCTI_ENCRYPTION_KEY}
+      - APP__HEALTH_ACCESS_KEY=${OPENCTI_HEALTHCHECK_ACCESS_KEY}
+      - APP__APP_LOGS__LOGS_LEVEL=error
+      - APP__TELEMETRY__METRICS__ENABLED=false
+      # --- reuse core Elasticsearch ---
+      - ELASTICSEARCH__URL=http://elasticsearch:9200
+      - ELASTICSEARCH__USERNAME=elastic
+      - ELASTICSEARCH__PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTICSEARCH__NUMBER_OF_REPLICAS=0          # single node -> stay green
+      # --- reuse core Redis ---
+      - REDIS__HOSTNAME=redis
+      - REDIS__PORT=6379
+      # Bound change replay history; indexed OpenCTI entities remain in Elasticsearch.
+      - REDIS__TRIMMING=100000
+      # --- reuse core MinIO ---
+      - MINIO__ENDPOINT=minio
+      - MINIO__PORT=9000
+      - MINIO__USE_SSL=false
+      - MINIO__ACCESS_KEY=${MINIO_ROOT_USER}
+      - MINIO__SECRET_KEY=${MINIO_ROOT_PASSWORD}
+      # --- RabbitMQ (added here) ---
+      - RABBITMQ__HOSTNAME=rabbitmq
+      - RABBITMQ__PORT=5672
+      - RABBITMQ__PORT_MANAGEMENT=15672
+      - RABBITMQ__MANAGEMENT_SSL=false
+      - RABBITMQ__USERNAME=${RABBITMQ_USER}
+      - RABBITMQ__PASSWORD=${RABBITMQ_PASSWORD}
+      # --- misc (lab) ---
+      - SMTP__HOSTNAME=localhost
+      - SMTP__PORT=25
+      - PROVIDERS__LOCAL__STRATEGY=LocalStrategy
+    mem_limit: 2g
+    ports:
+      - "${BIND_ADDR}:${OPENCTI_PORT}:8080"
+    healthcheck:
+      # GET / serves the UI once the API is really up; /graphql rejects GET. /health
+      # takes the access key in the URL, which would put it in the container's
+      # configuration and in Docker's exec events, so it is not used here
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:8080/', r => process.exit(r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+      redis:         { condition: service_healthy }
+      minio:         { condition: service_healthy }
+      rabbitmq:      { condition: service_healthy }
+    networks: [backend, frontend]
+    restart: "no"    # heavy profile: no auto-start after host reboot
+
+  opencti-worker:
+    image: opencti/worker:${OPENCTI_VERSION}
+    environment:
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_ADMIN_TOKEN}
+      - WORKER_LOG_LEVEL=error
+    mem_limit: 512m
+    depends_on:
+      opencti: { condition: service_healthy }   # wait for the API, not just the process (it died on a startup race)
+    networks: [backend]
+    restart: "no"    # heavy profile: no auto-start after host reboot
+
+volumes:
+  rabbitmq_data:

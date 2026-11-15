@@ -1,0 +1,17 @@
+# Alerter - rules over what the pipeline stored, written to ti-alerts.
+# Build from project root:
+#   docker build -t osint-alerter -f alerting/Dockerfile .
+# Compose builds it automatically when the image is missing.
+# Pinned by digest, so a rebuild is the same image; the CI `images` job says when to move it.
+FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
+WORKDIR /app
+COPY alerting/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && useradd --create-home --uid 10003 alerter
+# the store names only; not the rest of the ingestion package
+RUN mkdir -p /app/ingestion && touch /app/ingestion/__init__.py
+COPY ingestion/datamode.py /app/ingestion/
+COPY alerting/__init__.py alerting/alerter.py alerting/notify.py alerting/report.py /app/alerting/
+ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app
+USER alerter
+CMD ["python", "-m", "alerting.alerter"]

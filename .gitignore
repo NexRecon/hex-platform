@@ -1,0 +1,75 @@
+# ============================================================
+# OSINT Threat Platform - .gitignore
+# NEVER commit secrets, credentials, or runtime data.
+# ============================================================
+
+# --- Secrets & environment ---
+.env
+.env.*
+!.env.example
+secrets/*
+!secrets/.gitkeep
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*_token*
+*password*
+*credentials*
+
+# --- Runtime data / volumes (bind mounts) ---
+data/es/
+data/mongo/
+data/minio/
+data/nifi/
+data/opencti/
+data/misp/
+data/wazuh/
+data/redis/
+data/rabbitmq/
+volumes/
+backups/
+
+# --- Synthetic runtime output (keep generators, ignore generated) ---
+data/synthetic/generated/
+
+# --- Local editor/agent settings (not this project's) ---
+.claude/
+
+# --- CI output (SBOMs from the images job) ---
+ci-out/
+
+# --- Logs ---
+*.log
+logs/
+
+# --- OS / editor ---
+Thumbs.db
+Desktop.ini
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# --- Docker ---
+*.pid
+
+# --- Wazuh generated TLS certs (private keys) + downloaded tool ---
+wazuh/single-node/config/wazuh_indexer_ssl_certs/
+wazuh/single-node/wazuh-certs-tool.sh
+
+# relay: command output may echo leaked content or tokens. Never committed.
+var/relay/
+var/
+
+# --- generated test output (reports, PDFs, page renders) ---
+test-artifacts/

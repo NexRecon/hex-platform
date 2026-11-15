@@ -1,0 +1,58 @@
+# ============================================================
+# CONNECTOR profile override — pipeline output -> STIX 2.1 -> OpenCTI.
+#
+# Requires the ti profile (OpenCTI + RabbitMQ) and normally the pipeline too:
+#   docker compose -f docker-compose.yml \
+#                  -f compose/docker-compose.ti.yml \
+#                  -f compose/docker-compose.pipeline.yml \
+#                  -f compose/docker-compose.connector.yml up -d
+#
+# Requires in .env:   CONNECTOR_PIPELINE_ID=<any uuid v4>
+# ============================================================
+name: osint-lab
+
+services:
+
+  connector-service:
+    build:
+      context: .
+      dockerfile: connector/Dockerfile
+    image: osint-connector:local
+    mem_limit: 512m
+    environment:
+      # --- OpenCTI (pycti reads these itself) ---
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_ADMIN_TOKEN}
+      - OPENCTI_SSL_VERIFY=false
+      - OPENCTI_JSON_LOGGING=true
+      # --- connector registration ---
+      - CONNECTOR_ID=${CONNECTOR_PIPELINE_ID}
+      - CONNECTOR_TYPE=EXTERNAL_IMPORT
+      - CONNECTOR_NAME=OSINT Pipeline
+      - CONNECTOR_SCOPE=osint-pipeline
+      - CONNECTOR_LOG_LEVEL=${CONNECTOR_LOG_LEVEL:-info}
+      - CONNECTOR_AUTO=true
+      # --- where processed events come from ---
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - CONNECTOR_IN_EXCHANGE=osint.processed
+      - CONNECTOR_IN_QUEUE=connector.in
+      # 'processed.event.#' = everything.
+      # 'processed.event.*.critical' = critical only.
+      - CONNECTOR_IN_ROUTING_KEY=${CONNECTOR_IN_ROUTING_KEY:-processed.event.#}
+      # --- conversion behaviour ---
+      - CONNECTOR_TLP=${CONNECTOR_TLP:-amber}
+      - CONNECTOR_CREATE_INDICATORS=${CONNECTOR_CREATE_INDICATORS:-true}
+      - CONNECTOR_MIN_RISK=${CONNECTOR_MIN_RISK:-0}
+      - CONNECTOR_UPDATE_EXISTING=true
+      # One work entry per event in the OpenCTI UI. Turn off at volume.
+      - CONNECTOR_TRACK_WORK=${CONNECTOR_TRACK_WORK:-true}
+      - LOG_FORMAT=json
+      - TZ=${TZ}
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      opencti:  { condition: service_healthy }
+    networks: [backend]
+    restart: "no"    # follows the ti profile

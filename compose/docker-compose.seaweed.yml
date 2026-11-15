@@ -1,0 +1,57 @@
+# ============================================================
+# SeaweedFS next to MinIO, for the D5 end-to-end check (scripts/seaweed_e2e.ps1).
+# It takes MinIO's credentials and bucket names, so the pipeline only needs a
+# different endpoint (seaweedfs:8333). MinIO and its data are not touched.
+#
+#   docker compose -f docker-compose.yml -f compose/docker-compose.seaweed.yml up -d seaweedfs seaweedfs-setup
+#
+# Paths are relative to the first -f file (docker-compose.yml), not to this one.
+# ============================================================
+name: osint-lab
+
+volumes:
+  seaweed_data:
+
+services:
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.47
+    profiles: ["seaweed"]
+    environment:
+      - S3_ACCESS_KEY=${MINIO_ROOT_USER}
+      - S3_SECRET_KEY=${MINIO_ROOT_PASSWORD}
+    # the S3 identity file is written from the environment, so no key is stored in the repo
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        printf '{"identities":[{"name":"lab","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}" > /tmp/s3.json &&
+        exec weed server -ip=seaweedfs -ip.bind=0.0.0.0 -s3 -s3.config=/tmp/s3.json -dir=/data
+    volumes:
+      - seaweed_data:/data
+    mem_limit: 512m
+    healthcheck:
+      # any HTTP answer from S3; a refused connection prints 000
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ | grep -q '^[2-4]'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [collection, backend]
+    restart: "no"
+
+  seaweedfs-setup:
+    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
+    profiles: ["seaweed"]
+    depends_on:
+      seaweedfs: { condition: service_healthy }
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mc alias set local http://seaweedfs:8333 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" &&
+        mc mb -p local/raw-data local/normalized-data local/reports local/evidence &&
+        echo 'buckets ready';
+    networks: [collection]
+    restart: "no"

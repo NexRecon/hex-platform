@@ -1,0 +1,35 @@
+{
+  "index_patterns": ["ti-indicators*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "lab_id":          { "type": "keyword" },
+        "ioc_type":        { "type": "keyword" },
+        "value":           { "type": "keyword", "fields": { "text": { "type": "text" } } },
+        "value_normalized":{ "type": "keyword" },
+        "dedup_hash":      { "type": "keyword" },
+        "malware":         { "type": "keyword" },
+        "threat_actor":    { "type": "keyword" },
+        "campaign":        { "type": "keyword" },
+        "cve":             { "type": "keyword" },
+        "mitre_technique": { "type": "keyword" },
+        "first_seen":      { "type": "date" },
+        "last_seen":       { "type": "date" },
+        "ingested_at":     { "type": "date" },
+        "source":          { "type": "keyword" },
+        "confidence":      { "type": "integer" },
+        "severity":        { "type": "keyword" },
+        "severity_score":  { "type": "integer" },
+        "tags":            { "type": "keyword" },
+        "lab":             { "type": "boolean" }
+      }
+    }
+  },
+  "_meta": { "description": "Synthetic threat indicators (LAB only)", "lab": true }
+}

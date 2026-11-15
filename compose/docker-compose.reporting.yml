@@ -1,0 +1,38 @@
+name: osint-lab
+services:
+  reporting:
+    build:
+      context: .
+      dockerfile: reporting/Dockerfile
+    image: osint-reporting:local
+    mem_limit: 768m
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      - MONGO_DB=${MONGO_DB}
+      - REPORT_ADMIN_EMAIL=${OPENCTI_ADMIN_EMAIL}
+      - REPORT_ADMIN_PASSWORD=${OPENCTI_ADMIN_PASSWORD}
+      - EVIDENCE_KEY_FILE=/var/lib/reporting/evidence.key
+      - LEAKRADAR_TOKEN=${LEAKRADAR_TOKEN}
+      - LEAKRADAR_BASE_URL=${LEAKRADAR_BASE_URL:-https://api.leakradar.io}
+      - TZ=${TZ}
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_ADMIN_TOKEN}
+      - NEWS_AUTO_POLL=true
+      - NEWS_POLL_SECONDS=900
+      - ARGOS_CHUNK_TYPE=MINISBD
+      - ARGOS_INTER_THREADS=1
+      - ARGOS_INTRA_THREADS=1
+    volumes:
+      - reporting-key:/var/lib/reporting
+      - ./pipeline/config:/app/config:ro
+    networks: [backend, egress]
+    restart: "no"
+  leakradar-approval:
+    environment:
+      - EVIDENCE_KEY_FILE=/var/lib/reporting/evidence.key
+    volumes:
+      - reporting-key:/var/lib/reporting:ro
+volumes:
+  reporting-key:
