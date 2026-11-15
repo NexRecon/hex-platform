@@ -80,5 +80,7 @@ builds and Trivy scans. The e2e suites (`tests/e2e`) need a running stack.
 
 ## Docs
 
+**Build plan and order of work: [PLAN.md](PLAN.md).**
+
 `docs/` holds the current design notes (LeakRadar runbook, unlock flow, severity design,
 reporting, security). `docs/archive/` holds old session logs and status reports — history only.
