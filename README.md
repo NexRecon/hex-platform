@@ -5,7 +5,7 @@ real sources, normalizes them into indicators, scores them against the company's
 assets, stores them, and shows them in OpenCTI, Kibana, MISP and Wazuh.
 
 **Status:** pre-beta. Baseline imported from `HEX-PLATFORM-703@11a129f` and cleaned
-(no mock data, no Windows tooling). Development and production run on **Ubuntu only**.
+. Development and production run on **Ubuntu only**.
 
 ## Architecture
 
