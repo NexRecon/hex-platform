@@ -6,7 +6,7 @@
 # all three, so it stays a rebuild until someone compares the two.
 # Build context is the repository root (see wazuh/single-node/docker-compose.yml).
 # Pinned by digest, so a rebuild is the same image; the CI `images` job says when to move it.
-FROM debian:12-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251
+FROM debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
 ARG WAZUH_VERSION=4.14.8-1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gnupg procps \

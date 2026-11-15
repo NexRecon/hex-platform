@@ -2,7 +2,7 @@
 # The API client uses urllib from the standard library on purpose -- one less
 # dependency in a container that handles credentials.
 pika==1.3.2
-pymongo==4.8.0
+pymongo==4.18.3
 pycti==6.2.18
 
 # Backs compat/magic.py, which stands in for python-magic because

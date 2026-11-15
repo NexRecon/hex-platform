@@ -3,7 +3,7 @@
 #   docker build -t osint-collectors -f collectors/Dockerfile .
 # Compose builds it automatically when the image is missing.
 # Pinned by digest, so a rebuild is the same image; the CI `images` job says when to move it.
-FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 WORKDIR /app
 COPY collectors/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt \
